@@ -31,6 +31,12 @@ pipeline {
             }
         }
     }
+        stage('MCP Inspector') {
+        steps {
+            echo 'MCP Inspector is available at:'
+            echo 'http://localhost:6274'
+        }
+    }
 
     post {
         always {
@@ -41,3 +47,5 @@ pipeline {
         }
     }
 }
+
+
