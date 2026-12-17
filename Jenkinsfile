@@ -34,83 +34,83 @@ pipeline {
         }
 
         stage('MCP Inspector') {
-            steps {
-                powershell '''
-                    $inspectorPort = 6274
-                    $workspace = $env:WORKSPACE
+    steps {
+        powershell '''
+            $workspace = $env:WORKSPACE
+            $inspectorPort = 6274
 
-                    $stdoutLog = Join-Path $workspace "inspector.log"
-                    $stderrLog = Join-Path $workspace "inspector-error.log"
+            $stdoutLog = Join-Path $workspace "inspector.log"
+            $stderrLog = Join-Path $workspace "inspector-error.log"
+            $launcher = Join-Path $workspace "start-inspector.cmd"
 
-                    Write-Host "Checking MCP Inspector..."
+            Write-Host "Checking MCP Inspector..."
 
+            $listener = Get-NetTCPConnection `
+                -LocalPort $inspectorPort `
+                -State Listen `
+                -ErrorAction SilentlyContinue
+
+            if (-not $listener) {
+
+                Write-Host "Creating detached Inspector launcher..."
+
+                @"
+@echo off
+cd /d "$workspace"
+set MCP_AUTO_OPEN_ENABLED=false
+npx --yes @modelcontextprotocol/inspector@2.5.0 docker run -i --rm mini-ate-mcp:latest
+"@ | Set-Content -Path $launcher -Encoding ASCII
+
+                Write-Host "Starting Inspector in a separate process..."
+
+                Start-Process `
+                    -FilePath "cmd.exe" `
+                    -ArgumentList "/c `"$launcher`"" `
+                    -WorkingDirectory $workspace `
+                    -WindowStyle Hidden `
+                    -RedirectStandardOutput $stdoutLog `
+                    -RedirectStandardError $stderrLog
+
+                $ready = $false
+
+                for ($i = 0; $i -lt 45; $i++) {
                     $listener = Get-NetTCPConnection `
                         -LocalPort $inspectorPort `
                         -State Listen `
                         -ErrorAction SilentlyContinue
 
-                    if (-not $listener) {
-
-                        Write-Host "Starting MCP Inspector..."
-
-                        $command = 'npx --yes @modelcontextprotocol/inspector@2.5.0 docker run -i --rm mini-ate-mcp:latest'
-
-                        $escapedCommand = $command.Replace('"', '""')
-
-                        $arguments = "/c start `"`" /min cmd.exe /c `"$escapedCommand 1> `"$stdoutLog`" 2> `"$stderrLog`"`""
-
-                        Start-Process `
-                            -FilePath "cmd.exe" `
-                            -ArgumentList $arguments `
-                            -WorkingDirectory $workspace `
-                            -WindowStyle Hidden
-
-                        $ready = $false
-
-                        for ($i = 0; $i -lt 45; $i++) {
-
-                            $listener = Get-NetTCPConnection `
-                                -LocalPort $inspectorPort `
-                                -State Listen `
-                                -ErrorAction SilentlyContinue
-
-                            if ($listener) {
-                                $ready = $true
-                                break
-                            }
-
-                            Start-Sleep -Seconds 1
-                        }
-
-                        if (-not $ready) {
-                            Write-Host "Inspector startup failed."
-
-                            if (Test-Path $stdoutLog) {
-                                Get-Content $stdoutLog
-                            }
-
-                            if (Test-Path $stderrLog) {
-                                Get-Content $stderrLog
-                            }
-
-                            throw "MCP Inspector failed to start."
-                        }
-
-                        Write-Host "MCP Inspector started successfully."
-                    }
-                    else {
-                        Write-Host "MCP Inspector is already running."
+                    if ($listener) {
+                        $ready = $true
+                        break
                     }
 
-                    Write-Host ""
-                    Write-Host "=========================================="
-                    Write-Host " MINI ATE MCP INSPECTOR"
-                    Write-Host "=========================================="
-                    Write-Host "URL: http://127.0.0.1:6274"
-                    Write-Host "=========================================="
-                '''
+                    Start-Sleep -Seconds 1
+                }
+
+                if (-not $ready) {
+                    Write-Host "Inspector startup failed."
+
+                    if (Test-Path $stdoutLog) {
+                        Get-Content $stdoutLog
+                    }
+
+                    if (Test-Path $stderrLog) {
+                        Get-Content $stderrLog
+                    }
+
+                    throw "MCP Inspector failed to start."
+                }
+
+                Write-Host "Inspector is listening on port 6274."
             }
-        }
+            else {
+                Write-Host "Inspector is already running."
+            }
+
+            Write-Host "Inspector URL: http://127.0.0.1:6274"
+        '''
+    }
+}
     }
 
     post {
