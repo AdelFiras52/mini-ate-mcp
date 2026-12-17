@@ -1,6 +1,8 @@
 
 pipeline {
-    agent { label 'windows-node' }
+    agent {
+        label 'windows-node'
+    }
 
     stages {
 
@@ -50,21 +52,18 @@ pipeline {
                     if (-not $listener) {
 
                         Write-Host "Starting MCP Inspector..."
-                        Write-Host "Using Docker image: mini-ate-mcp:latest"
 
-                        if (-not (Get-Command npx -ErrorAction SilentlyContinue)) {
-                            throw "npx is not installed or is not available in PATH."
-                        }
+                        $command = 'npx --yes @modelcontextprotocol/inspector@2.5.0 docker run -i --rm mini-ate-mcp:latest'
 
-                        $command = "npx --yes @modelcontextprotocol/inspector@2.5.0 docker run -i --rm mini-ate-mcp:latest"
+                        $escapedCommand = $command.Replace('"', '""')
+
+                        $arguments = "/c start `"`" /min cmd.exe /c `"$escapedCommand 1> `"$stdoutLog`" 2> `"$stderrLog`"`""
 
                         Start-Process `
-                            -FilePath $env:ComSpec `
-                            -ArgumentList "/c $command" `
+                            -FilePath "cmd.exe" `
+                            -ArgumentList $arguments `
                             -WorkingDirectory $workspace `
-                            -WindowStyle Hidden `
-                            -RedirectStandardOutput $stdoutLog `
-                            -RedirectStandardError $stderrLog
+                            -WindowStyle Hidden
 
                         $ready = $false
 
@@ -84,12 +83,20 @@ pipeline {
                         }
 
                         if (-not $ready) {
-                            Write-Host "Inspector startup logs:"
-                            Get-Content $stdoutLog -ErrorAction SilentlyContinue
-                            Get-Content $stderrLog -ErrorAction SilentlyContinue
+                            Write-Host "Inspector startup failed."
+
+                            if (Test-Path $stdoutLog) {
+                                Get-Content $stdoutLog
+                            }
+
+                            if (Test-Path $stderrLog) {
+                                Get-Content $stderrLog
+                            }
 
                             throw "MCP Inspector failed to start."
                         }
+
+                        Write-Host "MCP Inspector started successfully."
                     }
                     else {
                         Write-Host "MCP Inspector is already running."
@@ -99,32 +106,7 @@ pipeline {
                     Write-Host "=========================================="
                     Write-Host " MINI ATE MCP INSPECTOR"
                     Write-Host "=========================================="
-
-                    $logs = ""
-
-                    if (Test-Path $stdoutLog) {
-                        $logs += Get-Content $stdoutLog -Raw
-                    }
-
-                    if (Test-Path $stderrLog) {
-                        $logs += Get-Content $stderrLog -Raw
-                    }
-
-                    $url = [regex]::Match(
-                        $logs,
-                        'https?://(?:127\\.0\\.0\\.1|localhost):6274/\\?MCP_INSPECTOR_API_TOKEN=[^\\s]+'
-                    )
-
-                    if ($url.Success) {
-                        Write-Host "Open this Inspector URL:"
-                        Write-Host $url.Value
-                    }
-                    else {
-                        Write-Host "Inspector is listening at:"
-                        Write-Host "http://127.0.0.1:6274"
-                        Write-Host "Check inspector.log for the authenticated URL."
-                    }
-
+                    Write-Host "URL: http://127.0.0.1:6274"
                     Write-Host "=========================================="
                 '''
             }
@@ -133,11 +115,21 @@ pipeline {
 
     post {
         always {
+            echo 'Executing post-build actions...'
+
             junit allowEmptyResults: true,
                   testResults: 'reports/pytest-results.xml'
 
             archiveArtifacts allowEmptyArchive: true,
                              artifacts: 'reports/pytest-results.xml,inspector.log,inspector-error.log'
+        }
+
+        success {
+            echo 'Mini ATE MCP Pipeline completed successfully!'
+        }
+
+        failure {
+            echo 'Mini ATE MCP Pipeline failed. Check the logs.'
         }
     }
 }
